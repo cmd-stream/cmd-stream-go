@@ -1,6 +1,9 @@
 package cln
 
 import (
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -121,7 +124,8 @@ func (d *ReconnectDelegate[T]) Reconnect() (err error) {
 	for {
 		transport, err = d.initTransport()
 		if err != nil {
-			if err == dcln.ErrClosed || err == ErrServerInfoMismatch {
+			if err == dcln.ErrClosed || err == ErrServerInfoMismatch ||
+				IsTLSHandshakeError(err) {
 				return
 			}
 			continue
@@ -129,6 +133,52 @@ func (d *ReconnectDelegate[T]) Reconnect() (err error) {
 		break
 	}
 	return d.setTransport(transport)
+}
+
+// IsTLSHandshakeError reports whether an error was caused by a TLS handshake failure.
+func IsTLSHandshakeError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var certVerErr *tls.CertificateVerificationError
+	if errors.As(err, &certVerErr) {
+		return true
+	}
+	var recErr tls.RecordHeaderError
+	if errors.As(err, &recErr) {
+		return true
+	}
+	var alertErr tls.AlertError
+	if errors.As(err, &alertErr) {
+		return true
+	}
+	var hostErr x509.HostnameError
+	if errors.As(err, &hostErr) {
+		return true
+	}
+	var unkAuthErr x509.UnknownAuthorityError
+	if errors.As(err, &unkAuthErr) {
+		return true
+	}
+	var certInvalidErr x509.CertificateInvalidError
+	if errors.As(err, &certInvalidErr) {
+		return true
+	}
+	var constraintErr x509.ConstraintViolationError
+	if errors.As(err, &constraintErr) {
+		return true
+	}
+	var insecAlgErr x509.InsecureAlgorithmError
+	if errors.As(err, &insecAlgErr) {
+		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		if opErr.Op == "remote error" || opErr.Op == "local error" {
+			return true
+		}
+	}
+	return false
 }
 
 // Close closes the current transport and stops reconnection attempts.

@@ -1,6 +1,7 @@
 package test
 
 import (
+	"crypto/tls"
 	"errors"
 	"net"
 	"testing"
@@ -305,6 +306,48 @@ func (ReconnectDelegate[T]) CycleMismatch(t *testing.T) ReconnectTestCase[T] {
 		Mocks: []*mok.Mock{initTransport.Mock, newTransport.Mock, factory.Mock},
 	}
 }
+
+func (ReconnectDelegate[T]) CycleTLSHandshakeError(t *testing.T) ReconnectTestCase[T] {
+	name := "If Transport creation fails with a TLS handshake error, Reconnect should return it"
+
+	var (
+		initTransport = mock.NewClientTransport[T]()
+		factory       = mock.NewClientTransportFactory[T]()
+		serverInfo    = dlgt.ServerInfo("server-1")
+		tlsErr        = tls.RecordHeaderError{}
+	)
+	initTransport.RegisterSetReceiveDeadline(
+		func(deadline time.Time) (err error) { return nil },
+	).RegisterReceiveServerInfo(
+		func() (i dlgt.ServerInfo, err error) { return serverInfo, nil },
+	).RegisterSetReceiveDeadline(
+		func(deadline time.Time) (err error) { return nil },
+	)
+	factory.RegisterNew(
+		func() (dlgt.ClientTransport[T], error) {
+			return initTransport, nil
+		},
+	).RegisterNew(
+		func() (dlgt.ClientTransport[T], error) {
+			return nil, tlsErr
+		},
+	)
+	return ReconnectTestCase[T]{
+		Name: name,
+		Setup: ReconnectSetup[T]{
+			Info:    serverInfo,
+			Factory: factory,
+		},
+		Action: func(t *testing.T, d *cln.ReconnectDelegate[T], initErr error) {
+			asserterror.EqualError(t, initErr, nil)
+			err := d.Reconnect()
+			asserterror.EqualError(t, err, tlsErr)
+			asserterror.Equal(t, d.Transport(), (dlgt.ClientTransport[T])(initTransport))
+		},
+		Mocks: []*mok.Mock{initTransport.Mock, factory.Mock},
+	}
+}
+
 
 func (ReconnectDelegate[T]) CycleCheckError(t *testing.T) ReconnectTestCase[T] {
 	name := "If ServerInfo check fails with an error, Reconnect should try again"

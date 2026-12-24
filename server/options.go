@@ -6,6 +6,7 @@ import (
 	dsrv "github.com/cmd-stream/cmd-stream-go/delegate/srv"
 	hdlr "github.com/cmd-stream/cmd-stream-go/handler"
 	tspt "github.com/cmd-stream/cmd-stream-go/transport"
+	tsrv "github.com/cmd-stream/cmd-stream-go/transport/srv"
 )
 
 // Options defines the configuration settings for initializing a server.
@@ -19,6 +20,7 @@ type Options struct {
 	Delegate  []dsrv.SetOption
 	Handler   []hdlr.SetOption
 	Transport []tspt.SetOption
+	Dialer    []tsrv.SetReverseDialerOption // TODO Should it be ReverseDialer?
 }
 
 // DefaultOptions returns the default server configuration.
@@ -65,6 +67,11 @@ func WithTransport(opts ...tspt.SetOption) SetOption {
 	return func(o *Options) { o.Transport = append(o.Transport, opts...) }
 }
 
+// WithDialer applies reverse-dialer specific options.
+func WithDialer(opts ...tsrv.SetReverseDialerOption) SetOption {
+	return func(o *Options) { o.Dialer = append(o.Dialer, opts...) }
+}
+
 // Apply applies the given options to the Options struct.
 func Apply(o *Options, opts ...SetOption) {
 	for _, opt := range opts {
@@ -72,4 +79,11 @@ func Apply(o *Options, opts ...SetOption) {
 			opt(o)
 		}
 	}
+}
+
+// workersCount extracts the resolved workers count from core options.
+func (o Options) workersCount() int {
+	cOpts := csrv.DefaultOptions()
+	csrv.Apply(&cOpts, o.Core...)
+	return cOpts.WorkersCount
 }

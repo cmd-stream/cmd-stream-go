@@ -24,6 +24,7 @@ func TestReconnectDelegate_Reconnect(t *testing.T) {
 		d.CycleSuccess(t),
 		d.CycleClose(t),
 		d.CycleMismatch(t),
+		d.CycleTLSHandshakeError(t),
 		d.CycleCheckError(t),
 	} {
 		test.RunReconnectTestCase(t, tc)

@@ -72,6 +72,7 @@ func (r *ConnReceiver) Stop() (err error) {
 func (r *ConnReceiver) acceptFirstConn() (err error) {
 	if r.options.FirstConnTimeout != 0 {
 		defer func() {
+			// TODO Do we need to check err == nil?
 			if err == nil {
 				err = r.listener.SetDeadline(time.Time{})
 			}
