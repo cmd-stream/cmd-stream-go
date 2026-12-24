@@ -12,21 +12,12 @@ import (
 // Group represents a group of clients that distributes the load across multiple
 // connections using a dispatch strategy.
 type Group[T any] struct {
-	strategy DispatchStrategy[Client[T]]
-	done     chan struct{}
+	strategy DispatchStrategy[T]
 }
 
 // New creates a new Group.
-func New[T any](strategy DispatchStrategy[Client[T]]) Group[T] {
-	group := Group[T]{strategy, make(chan struct{})}
-	go func() {
-		sl := strategy.Slice()
-		for i := range len(sl) {
-			<-sl[i].Done()
-		}
-		close(group.done)
-	}()
-	return group
+func New[T any](strategy DispatchStrategy[T]) Group[T] {
+	return Group[T]{strategy}
 }
 
 // Send sends a Command to the server using the dispatch strategy, delivering
@@ -37,8 +28,12 @@ func New[T any](strategy DispatchStrategy[Client[T]]) Group[T] {
 func (s Group[T]) Send(cmd core.Cmd[T], results chan<- core.AsyncResult) (
 	seq core.Seq, clientID ClientID, n int, err error,
 ) {
-	client, index := s.strategy.Next()
-	clientID = ClientID(index)
+	client, id := s.strategy.Next(cmd)
+	if client == nil {
+		err = NewGroupError(errors.New("no clients available"))
+		return
+	}
+	clientID = id
 	seq, n, err = client.Send(cmd, results)
 	if err != nil {
 		err = NewGroupError(err)
@@ -50,8 +45,12 @@ func (s Group[T]) Send(cmd core.Cmd[T], results chan<- core.AsyncResult) (
 func (s Group[T]) SendWithDeadline(deadline time.Time, cmd core.Cmd[T],
 	results chan<- core.AsyncResult,
 ) (seq core.Seq, clientID ClientID, n int, err error) {
-	client, index := s.strategy.Next()
-	clientID = ClientID(index)
+	client, id := s.strategy.Next(cmd)
+	if client == nil {
+		err = NewGroupError(errors.New("no clients available"))
+		return
+	}
+	clientID = id
 	seq, n, err = client.SendWithDeadline(deadline, cmd, results)
 	if err != nil {
 		err = NewGroupError(err)
@@ -62,41 +61,42 @@ func (s Group[T]) SendWithDeadline(deadline time.Time, cmd core.Cmd[T],
 // Has checks if the Command with the specified sequence number was sent and is
 // still waiting for a Result.
 func (s Group[T]) Has(seq core.Seq, clientID ClientID) (ok bool) {
-	return s.strategy.Slice()[int(clientID)].Has(seq)
+	client, ok := s.strategy.Get(clientID)
+	if !ok {
+		return false
+	}
+	return client.Has(seq)
 }
 
 // Forget makes the Client forget about the Command.
 //
 // Results of the forgotten Command are passed to UnexpectedResultCallback.
 func (s Group[T]) Forget(seq core.Seq, clientID ClientID) {
-	s.strategy.Slice()[int(clientID)].Forget(seq)
+	if client, ok := s.strategy.Get(clientID); ok {
+		client.Forget(seq)
+	}
 }
 
 // Size returns the number of clients within this Group.
 func (s Group[T]) Size() int {
-	return len(s.strategy.Slice())
+	return s.strategy.Len()
 }
 
 // Done returns a channel that is closed when the Group terminates.
 func (s Group[T]) Done() <-chan struct{} {
-	return s.done
+	return s.strategy.Done()
 }
 
 // Error returns joint error of all clients.
-func (s Group[T]) Error() (err error) {
-	for _, client := range s.strategy.Slice() {
-		err = errors.Join(err, client.Error())
-	}
-	return
+func (s Group[T]) Error() error {
+	return s.strategy.Error()
 }
 
 // Close terminates all clients.
-func (s Group[T]) Close() (err error) {
-	for _, client := range s.strategy.Slice() {
-		err = errors.Join(err, client.Close())
-	}
+func (s Group[T]) Close() error {
+	err := s.strategy.Close()
 	if err != nil {
 		err = NewGroupError(err)
 	}
-	return
+	return err
 }

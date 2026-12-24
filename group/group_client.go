@@ -7,7 +7,7 @@ import (
 )
 
 // ClientID identifies a specific client within a Group.
-type ClientID int
+type ClientID int64
 
 // Client represents a client used by the Group for sending commands and
 // receiving results.
