@@ -32,5 +32,5 @@ func TestClientInfoDelegate_Options(t *testing.T) {
 		delegate = dcln.NewWithoutInfo[any](nil)
 	)
 	o := delegate.Options()
-	asserterror.Equal(t, o, wantO)
+	asserterror.EqualDeep(t, o, wantO)
 }
