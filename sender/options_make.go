@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	grp "github.com/cmd-stream/cmd-stream-go/group"
+	"github.com/cmd-stream/cmd-stream-go/transport/retry"
 )
 
 // MakeOptions defines the configuration for creating a new Sender and its
@@ -14,6 +15,7 @@ type MakeOptions[T any] struct {
 	Sender       []SetOption[T]
 	TLSConfig    *tls.Config
 	ClientsCount int
+	Listener     []retry.SetOption
 }
 
 // DefaultMakeOptions returns the default configuration for a new Sender.
@@ -52,6 +54,11 @@ func WithTLSConfig[T any](conf *tls.Config) SetMakeOption[T] {
 // WithClientsCount sets the number of clients to be created in the group.
 func WithClientsCount[T any](count int) SetMakeOption[T] {
 	return func(o *MakeOptions[T]) { o.ClientsCount = count }
+}
+
+// WithListener adds options for configuring the retrying listener in reverse mode.
+func WithListener[T any](opts ...retry.SetOption) SetMakeOption[T] {
+	return func(o *MakeOptions[T]) { o.Listener = append(o.Listener, opts...) }
 }
 
 // ApplyMake applies the given options to the MakeOptions struct.

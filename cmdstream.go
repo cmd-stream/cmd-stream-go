@@ -11,12 +11,12 @@ import (
 	ccln "github.com/cmd-stream/cmd-stream-go/core/cln"
 	csrv "github.com/cmd-stream/cmd-stream-go/core/srv"
 	dcln "github.com/cmd-stream/cmd-stream-go/delegate/cln"
-	dsrv "github.com/cmd-stream/cmd-stream-go/delegate/srv"
 	grp "github.com/cmd-stream/cmd-stream-go/group"
 	hdlr "github.com/cmd-stream/cmd-stream-go/handler"
 	sndr "github.com/cmd-stream/cmd-stream-go/sender"
 	srv "github.com/cmd-stream/cmd-stream-go/server"
 	tcln "github.com/cmd-stream/cmd-stream-go/transport/cln"
+	retry "github.com/cmd-stream/cmd-stream-go/transport/retry"
 )
 
 // NewClient creates and initializes a Client with the specified codec and
@@ -78,25 +78,46 @@ func NewServer[T any](receiver T, codec srv.Codec[T],
 	return NewServerWithInvoker(srv.NewInvoker(receiver), codec, opts...)
 }
 
+// NewReverseServer creates a ReverseServer that initiates connections to the
+// specified target address and handles incoming Commands using the provided
+// receiver.
+//
+// By default, it automatically configures reconnection support to dial back to
+// the client if any established reverse connection is lost.
+func NewReverseServer[T any](addr string, receiver T, codec srv.Codec[T],
+	opts ...srv.SetOption,
+) (server *srv.ReverseServer, err error) {
+	return NewReverseServerWithInvoker(addr, srv.NewInvoker(receiver), codec,
+		opts...)
+}
+
+// NewReverseServerWithInvoker creates a ReverseServer that initiates
+// connections to the specified target address and uses the specified invoker to
+// handle incoming Commands.
+//
+// By default, it automatically configures reconnection support to dial back to
+// the client if any established reverse connection is lost.
+func NewReverseServerWithInvoker[T any](addr string, invoker hdlr.Invoker[T],
+	codec srv.Codec[T], opts ...srv.SetOption,
+) (server *srv.ReverseServer, err error) {
+	server, err = srv.NewReverseServer(addr, invoker, codec, opts...)
+	if err != nil {
+		err = core.NewError(err)
+	}
+	return
+}
+
 // NewServerWithInvoker creates a new Server that uses the specified invoker to
 // handle incoming Commands. It automatically configures the transport layer and
 // command handler using the provided codec and options.
 func NewServerWithInvoker[T any](invoker hdlr.Invoker[T], codec srv.Codec[T],
 	opts ...srv.SetOption,
 ) (server *csrv.Server, err error) {
-	o := srv.DefaultOptions()
-	srv.Apply(&o, opts...)
-	var (
-		h                = hdlr.New(invoker, o.Handler...)
-		adaptedCodec     = srv.AdaptCodec(codec, o)
-		transportFactory = srv.NewTransportFactory(adaptedCodec, o.Transport...)
-	)
-	delegate, err := dsrv.New(o.Info, transportFactory, h, o.Delegate...)
+	server, err = srv.New(invoker, codec, opts...)
 	if err != nil {
 		err = core.NewError(err)
-		return
 	}
-	return csrv.New(delegate, o.Core...)
+	return
 }
 
 // NewGroup creates a Group containing the specified number of clients. It uses
@@ -154,6 +175,35 @@ func NewSender[T any](addr string, codec cln.Codec[T],
 		}
 	}
 	g, err := NewGroup(o.ClientsCount, codec, connFactory, o.Group...)
+	if err != nil {
+		return
+	}
+	sender = sndr.New(g, o.Sender...)
+	return
+}
+
+// NewReverseSender creates a high-level Sender that listens on the provided listener
+// and accepts incoming reverse-dialed connections to form a client Group.
+//
+// By default, the listener is wrapped in a retrying listener (`retry.NewListener`)
+// to retry on temporary errors, and the underlying group is configured with
+// automatic reconnection support (grp.WithReconnect) to automatically re-accept
+// dropped connections.
+func NewReverseSender[T any](listener net.Listener, codec cln.Codec[T],
+	opts ...sndr.SetMakeOption[T],
+) (sender sndr.Sender[T], err error) {
+	o := sndr.DefaultMakeOptions[T]()
+	if err = sndr.ApplyMake(&o, opts...); err != nil {
+		return
+	}
+	var (
+		retryListener = retry.NewListener(listener, o.Listener...)
+		connFactory   = tcln.NewListenerConnFactory(retryListener)
+		// Force grp.WithReconnect to ensure the group automatically waits to
+		// re-accept dropped connections.
+		grpOpts = append([]grp.SetOption[T]{grp.WithReconnect[T]()}, o.Group...)
+	)
+	g, err := NewGroup(o.ClientsCount, codec, connFactory, grpOpts...)
 	if err != nil {
 		return
 	}
