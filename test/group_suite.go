@@ -14,7 +14,7 @@ import (
 
 type GroupTestCase[T any] struct {
 	Name     string
-	Strategy group.DispatchStrategy[group.Client[T]]
+	Strategy group.DispatchStrategy[T]
 	Action   func(t *testing.T, g group.Group[T])
 	Mocks    []*mok.Mock
 }
@@ -43,20 +43,28 @@ func (GroupSuite[T]) Send(t *testing.T) GroupTestCase[T] {
 	name := "Should successfully send command using Group"
 
 	var (
-		client1         = mock.NewClient[T]()
-		client1DoneChan = make(chan struct{})
-		client2         = mock.NewClient[T]()
-		client2DoneChan = make(chan struct{})
-		strategy        = mock.NewDispatchStrategy[group.Client[T]]()
-		wantCmd         = mock.NewCmd[T]()
-		results         = make(chan core.AsyncResult, 1)
-		wantSeq         = core.Seq(1)
-		wantN           = 10
+		client1          = mock.NewClient[T]()
+		client1DoneChan  = make(chan struct{})
+		client2          = mock.NewClient[T]()
+		client2DoneChan  = make(chan struct{})
+		strategy         = mock.NewDispatchStrategy[T]()
+		wantCmd          = mock.NewCmd[T]()
+		results          = make(chan core.AsyncResult, 1)
+		wantSeq          = core.Seq(1)
+		wantN            = 10
+		strategyDoneChan = make(chan struct{})
 	)
-	strategy.RegisterNext(
-		func() (t group.Client[T], index int64) { return client1, 0 },
-	).RegisterSliceN(2,
-		func() []group.Client[T] { return []group.Client[T]{client1, client2} },
+	go func() {
+		<-client1DoneChan
+		<-client2DoneChan
+		close(strategyDoneChan)
+	}()
+	strategy.RegisterDone(
+		func() <-chan struct{} { return strategyDoneChan },
+	).RegisterNext(
+		func(cmd core.Cmd[T]) (t group.Client[T], id group.ClientID) { return client1, 0 },
+	).RegisterClose(
+		func() error { return errors.Join(client1.Close(), client2.Close()) },
 	)
 	// client1 is first in round-robin
 	client1.RegisterSend(
@@ -69,19 +77,11 @@ func (GroupSuite[T]) Send(t *testing.T) GroupTestCase[T] {
 			close(client1DoneChan)
 			return nil
 		},
-	).RegisterDone(
-		func() <-chan struct{} {
-			return client1DoneChan
-		},
 	)
 	client2.RegisterClose(
 		func() error {
 			close(client2DoneChan)
 			return nil
-		},
-	).RegisterDone(
-		func() <-chan struct{} {
-			return client2DoneChan
 		},
 	)
 	return GroupTestCase[T]{
@@ -102,21 +102,29 @@ func (GroupSuite[T]) SendWithDeadline(t *testing.T) GroupTestCase[T] {
 	name := "Should successfully send command with deadline using Group"
 
 	var (
-		client1         = mock.NewClient[T]()
-		client1DoneChan = make(chan struct{})
-		client2         = mock.NewClient[T]()
-		client2DoneChan = make(chan struct{})
-		strategy        = mock.NewDispatchStrategy[group.Client[T]]()
-		wantCmd         = mock.NewCmd[T]()
-		results         = make(chan core.AsyncResult, 1)
-		wantSeq         = core.Seq(1)
-		wantN           = 10
-		wantDeadline    = time.Now().Add(time.Second)
+		client1          = mock.NewClient[T]()
+		client1DoneChan  = make(chan struct{})
+		client2          = mock.NewClient[T]()
+		client2DoneChan  = make(chan struct{})
+		strategy         = mock.NewDispatchStrategy[T]()
+		wantCmd          = mock.NewCmd[T]()
+		results          = make(chan core.AsyncResult, 1)
+		wantSeq          = core.Seq(1)
+		wantN            = 10
+		wantDeadline     = time.Now().Add(time.Second)
+		strategyDoneChan = make(chan struct{})
 	)
-	strategy.RegisterNext(
-		func() (t group.Client[T], index int64) { return client1, 0 },
-	).RegisterSliceN(2,
-		func() []group.Client[T] { return []group.Client[T]{client1, client2} },
+	go func() {
+		<-client1DoneChan
+		<-client2DoneChan
+		close(strategyDoneChan)
+	}()
+	strategy.RegisterDone(
+		func() <-chan struct{} { return strategyDoneChan },
+	).RegisterNext(
+		func(cmd core.Cmd[T]) (t group.Client[T], id group.ClientID) { return client1, 0 },
+	).RegisterClose(
+		func() error { return errors.Join(client1.Close(), client2.Close()) },
 	)
 	// client1 is first in round-robin
 	client1.RegisterSendWithDeadline(
@@ -129,14 +137,10 @@ func (GroupSuite[T]) SendWithDeadline(t *testing.T) GroupTestCase[T] {
 			close(client1DoneChan)
 			return nil
 		},
-	).RegisterDone(
-		func() <-chan struct{} { return client1DoneChan },
 	)
 	client2.RegisterClose(func() error {
 		close(client2DoneChan)
 		return nil
-	}).RegisterDone(func() <-chan struct{} {
-		return client2DoneChan
 	})
 	return GroupTestCase[T]{
 		Name:     name,
@@ -156,15 +160,30 @@ func (GroupSuite[T]) Has(t *testing.T) GroupTestCase[T] {
 	name := "Group.Has should return true when client has cmd"
 
 	var (
-		client1         = mock.NewClient[T]()
-		client1DoneChan = make(chan struct{})
-		client2         = mock.NewClient[T]()
-		client2DoneChan = make(chan struct{})
-		strategy        = mock.NewDispatchStrategy[group.Client[T]]()
-		seq             = core.Seq(1)
+		client1          = mock.NewClient[T]()
+		client1DoneChan  = make(chan struct{})
+		client2          = mock.NewClient[T]()
+		client2DoneChan  = make(chan struct{})
+		strategy         = mock.NewDispatchStrategy[T]()
+		seq              = core.Seq(1)
+		strategyDoneChan = make(chan struct{})
 	)
-	strategy.RegisterSliceN(3,
-		func() []group.Client[T] { return []group.Client[T]{client1, client2} },
+	go func() {
+		<-client1DoneChan
+		<-client2DoneChan
+		close(strategyDoneChan)
+	}()
+	strategy.RegisterDone(
+		func() <-chan struct{} { return strategyDoneChan },
+	).RegisterGet(
+		func(id group.ClientID) (group.Client[T], bool) {
+			if id == 0 {
+				return client1, true
+			}
+			return nil, false
+		},
+	).RegisterClose(
+		func() error { return errors.Join(client1.Close(), client2.Close()) },
 	)
 	client1.RegisterHas(
 		func(s core.Seq) bool { return true },
@@ -173,16 +192,12 @@ func (GroupSuite[T]) Has(t *testing.T) GroupTestCase[T] {
 			close(client1DoneChan)
 			return nil
 		},
-	).RegisterDone(
-		func() <-chan struct{} { return client1DoneChan },
 	)
 	client2.RegisterClose(
 		func() error {
 			close(client2DoneChan)
 			return nil
 		},
-	).RegisterDone(
-		func() <-chan struct{} { return client2DoneChan },
 	)
 	return GroupTestCase[T]{
 		Name:     name,
@@ -198,15 +213,30 @@ func (GroupSuite[T]) Forget(t *testing.T) GroupTestCase[T] {
 	name := "Group.Forget should call Forget on the correct client"
 
 	var (
-		client1         = mock.NewClient[T]()
-		client1DoneChan = make(chan struct{})
-		client2         = mock.NewClient[T]()
-		client2DoneChan = make(chan struct{})
-		strategy        = mock.NewDispatchStrategy[group.Client[T]]()
-		seq             = core.Seq(1)
+		client1          = mock.NewClient[T]()
+		client1DoneChan  = make(chan struct{})
+		client2          = mock.NewClient[T]()
+		client2DoneChan  = make(chan struct{})
+		strategy         = mock.NewDispatchStrategy[T]()
+		seq              = core.Seq(1)
+		strategyDoneChan = make(chan struct{})
 	)
-	strategy.RegisterSliceN(3,
-		func() []group.Client[T] { return []group.Client[T]{client1, client2} },
+	go func() {
+		<-client1DoneChan
+		<-client2DoneChan
+		close(strategyDoneChan)
+	}()
+	strategy.RegisterDone(
+		func() <-chan struct{} { return strategyDoneChan },
+	).RegisterGet(
+		func(id group.ClientID) (group.Client[T], bool) {
+			if id == 0 {
+				return client1, true
+			}
+			return nil, false
+		},
+	).RegisterClose(
+		func() error { return errors.Join(client1.Close(), client2.Close()) },
 	)
 	client1.RegisterForget(
 		func(s core.Seq) {},
@@ -215,16 +245,12 @@ func (GroupSuite[T]) Forget(t *testing.T) GroupTestCase[T] {
 			close(client1DoneChan)
 			return nil
 		},
-	).RegisterDone(
-		func() <-chan struct{} { return client1DoneChan },
 	)
 	client2.RegisterClose(
 		func() error {
 			close(client2DoneChan)
 			return nil
 		},
-	).RegisterDone(
-		func() <-chan struct{} { return client2DoneChan },
 	)
 	return GroupTestCase[T]{
 		Name:     name,
@@ -240,16 +266,26 @@ func (GroupSuite[T]) Error(t *testing.T) GroupTestCase[T] {
 	name := "Group.Error should return joint error of all clients"
 
 	var (
-		err1            = errors.New("error 1")
-		err2            = errors.New("error 2")
-		client1         = mock.NewClient[T]()
-		client1DoneChan = make(chan struct{})
-		client2         = mock.NewClient[T]()
-		client2DoneChan = make(chan struct{})
-		strategy        = mock.NewDispatchStrategy[group.Client[T]]()
+		err1             = errors.New("error 1")
+		err2             = errors.New("error 2")
+		client1          = mock.NewClient[T]()
+		client1DoneChan  = make(chan struct{})
+		client2          = mock.NewClient[T]()
+		client2DoneChan  = make(chan struct{})
+		strategy         = mock.NewDispatchStrategy[T]()
+		strategyDoneChan = make(chan struct{})
 	)
-	strategy.RegisterSliceN(3,
-		func() []group.Client[T] { return []group.Client[T]{client1, client2} },
+	go func() {
+		<-client1DoneChan
+		<-client2DoneChan
+		close(strategyDoneChan)
+	}()
+	strategy.RegisterDone(
+		func() <-chan struct{} { return strategyDoneChan },
+	).RegisterError(
+		func() error { return errors.Join(client1.Error(), client2.Error()) },
+	).RegisterClose(
+		func() error { return errors.Join(client1.Close(), client2.Close()) },
 	)
 	client1.RegisterError(
 		func() error { return err1 },
@@ -258,8 +294,6 @@ func (GroupSuite[T]) Error(t *testing.T) GroupTestCase[T] {
 			close(client1DoneChan)
 			return nil
 		},
-	).RegisterDone(
-		func() <-chan struct{} { return client1DoneChan },
 	)
 	client2.RegisterError(
 		func() error { return err2 },
@@ -268,8 +302,6 @@ func (GroupSuite[T]) Error(t *testing.T) GroupTestCase[T] {
 			close(client2DoneChan)
 			return nil
 		},
-	).RegisterDone(
-		func() <-chan struct{} { return client2DoneChan },
 	)
 	return GroupTestCase[T]{
 		Name:     name,
@@ -286,33 +318,33 @@ func (GroupSuite[T]) Close(t *testing.T) GroupTestCase[T] {
 	name := "Should successfully close all clients in Group"
 
 	var (
-		client1         = mock.NewClient[T]()
-		client1DoneChan = make(chan struct{})
-		client2         = mock.NewClient[T]()
-		client2DoneChan = make(chan struct{})
-		strategy        = mock.NewDispatchStrategy[group.Client[T]]()
+		client1          = mock.NewClient[T]()
+		client1DoneChan  = make(chan struct{})
+		client2          = mock.NewClient[T]()
+		client2DoneChan  = make(chan struct{})
+		strategy         = mock.NewDispatchStrategy[T]()
+		strategyDoneChan = make(chan struct{})
 	)
-	strategy.RegisterSliceN(2,
-		func() []group.Client[T] { return []group.Client[T]{client1, client2} },
+	go func() {
+		<-client1DoneChan
+		<-client2DoneChan
+		close(strategyDoneChan)
+	}()
+	strategy.RegisterDone(
+		func() <-chan struct{} { return strategyDoneChan },
+	).RegisterClose(
+		func() error { return errors.Join(client1.Close(), client2.Close()) },
 	)
 	client1.RegisterClose(
 		func() error {
 			close(client1DoneChan)
 			return nil
 		},
-	).RegisterDone(
-		func() <-chan struct{} {
-			return client1DoneChan
-		},
 	)
 	client2.RegisterClose(
 		func() error {
 			close(client2DoneChan)
 			return nil
-		},
-	).RegisterDone(
-		func() <-chan struct{} {
-			return client2DoneChan
 		},
 	)
 	return GroupTestCase[T]{
