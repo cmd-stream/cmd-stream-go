@@ -16,6 +16,7 @@ func TestHandler_Handle(t *testing.T) {
 		g.OptionAt(t),
 		g.OptionCmdReceiveDuration(t),
 		g.CloseWhileInvokingCmds(t),
+		g.OptionMaxConnAge(t),
 	} {
 		test.RunHandlerTestCase(t, tc)
 	}

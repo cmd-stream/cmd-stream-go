@@ -354,3 +354,40 @@ func (HandlerSuite[T]) CloseWhileInvokingCmds(t *testing.T) HandlerTestCase[T] {
 		Mocks: []*mok.Mock{transport.Mock, invoker.Mock},
 	}
 }
+
+func (HandlerSuite[T]) OptionMaxConnAge(t *testing.T) HandlerTestCase[T] {
+	name := "If Conf.MaxConnAge is set, connection should be closed after it and return ErrMaxConnAge"
+
+	var (
+		wantMaxConnAge = 100 * time.Millisecond
+		transport      = mock.NewServerTransport[T]()
+		invoker        = mock.NewInvoker[T]()
+		done           = make(chan struct{})
+	)
+	transport.RegisterReceive(
+		func() (core.Seq, core.Cmd[T], int, error) {
+			<-done
+			return 0, nil, 0, context.Canceled
+		},
+	).RegisterClose(
+		func() error {
+			close(done)
+			return nil
+		},
+	)
+	return HandlerTestCase[T]{
+		Name: name,
+		Setup: HandlerSetup[T]{
+			Invoker: invoker,
+			Opts:    []handler.SetOption{handler.WithMaxConnAge(wantMaxConnAge)},
+		},
+		Action: func(t *testing.T, h *handler.Handler[T]) {
+			startTime := time.Now()
+			err := h.Handle(context.Background(), transport)
+			asserterror.EqualError(t, err, handler.ErrMaxConnAge)
+			asserterror.SameTime(t, time.Now(), startTime.Add(wantMaxConnAge), 50*time.Millisecond)
+		},
+		Mocks: []*mok.Mock{transport.Mock, invoker.Mock},
+	}
+}
+
