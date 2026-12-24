@@ -37,16 +37,32 @@ func New[T any](invoker Invoker[T], opts ...SetOption) *Handler[T] {
 // Handle processes incoming commands on the given transport.
 func (h *Handler[T]) Handle(ctx context.Context, transport dlgt.ServerTransport[T]) error {
 	var (
-		wg             = &sync.WaitGroup{}
-		ownCtx, cancel = context.WithCancelCause(ctx)
+		wg              = &sync.WaitGroup{}
+		ownCtx, cancel  = context.WithCancelCause(ctx)
+		maxConnAgeTimer = h.startMaxConnAgeTimer(cancel)
 	)
+
 	wg.Add(1)
 	go h.receiveLoop(ownCtx, cancel, transport, wg)
 	<-ownCtx.Done()
 
+	// Ensure the timer is stopped if the connection terminates earlier
+	if maxConnAgeTimer != nil {
+		maxConnAgeTimer.Stop()
+	}
+
 	_ = transport.Close()
 	wg.Wait()
 	return context.Cause(ownCtx)
+}
+
+func (h *Handler[T]) startMaxConnAgeTimer(cancel context.CancelCauseFunc) *time.Timer {
+	if h.options.MaxConnAge != 0 {
+		return time.AfterFunc(h.options.MaxConnAge, func() {
+			cancel(ErrMaxConnAge)
+		})
+	}
+	return nil
 }
 
 func (h *Handler[T]) receiveLoop(ctx context.Context, cancel context.CancelCauseFunc,
@@ -80,6 +96,8 @@ func (h *Handler[T]) receiveLoop(ctx context.Context, cancel context.CancelCause
 		if h.options.At {
 			proxy.at = time.Now()
 		}
+		// TODO: Add an optional synchronous pre-invoke check (e.g., memory/admission
+		// control) before spawning the goroutine to prevent memory flooding.
 		wg.Add(1)
 		go func(cmd core.Cmd[T], n int, proxy Proxy[T]) {
 			defer wg.Done()
